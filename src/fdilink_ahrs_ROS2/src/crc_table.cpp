@@ -1,6 +1,51 @@
-﻿#include <stdint.h>
+/**
+ * @file crc_table.cpp
+ * @brief CRC 查表法校验函数实现与预计算查找表
+ * @author 奶油糖派
+ * @date 2026
+ *
+ * 本文件包含:
+ * 1. 三个预计算的 CRC 查找表 (CRC8_Table[256], CRC16_Table[256], CRC32_Table[256])
+ * 2. 三个 CRC 计算函数的实现 (CRC8_Table, CRC16_Table, CRC32_Table)
+ *
+ * 查找表生成原理:
+ * 对于每一个可能的 8 位输入值 (0x00 ~ 0xFF)，预先计算其 CRC 结果并存储在数组中。
+ * 运行时，每处理一个字节只需一次数组索引和一次异或运算，极大提升了校验速度。
+ *
+ * CRC 在 FDILink 协议中的作用:
+ * - CRC8:  校验帧头 4 字节的完整性。如果 CRC8 不匹配，说明帧头在传输中损坏，
+ *          该帧将被丢弃并继续寻找下一个合法帧头。
+ * - CRC16: 校验数据载荷的完整性。如果 CRC16 不匹配，说明载荷数据在传输中损坏，
+ *          该帧将被丢弃，避免发布错误的传感器数据给下游 EKF 等节点。
+ */
+
+#include <stdint.h>
 #include <crc_table.h>
 
+// ==================== CRC8 查找表 (256 字节) ====================
+/**
+ * @brief CRC8 预计算查找表
+ * @details 多项式: 0x5E
+ *          宽度: 8 位
+ *          初始值: 0x00
+ *          输入不反转, 输出不反转
+ *          结果异或值: 0x00
+ *
+ * 生成代码 (Python 参考):
+ * @code
+ *   def crc8_table(poly=0x5E):
+ *       table = []
+ *       for i in range(256):
+ *           crc = i
+ *           for _ in range(8):
+ *               if crc & 0x80:
+ *                   crc = ((crc << 1) ^ poly) & 0xFF
+ *               else:
+ *                   crc = (crc << 1) & 0xFF
+ *           table.append(crc)
+ *       return table
+ * @endcode
+ */
 static const uint8_t CRC8Table[] = {
     0, 94, 188, 226, 97, 63, 221, 131, 194, 156, 126, 32, 163, 253, 31, 65,
     157, 195, 33, 127, 252, 162, 64, 30, 95, 1, 227, 189, 62, 96, 130, 220,
@@ -19,6 +64,30 @@ static const uint8_t CRC8Table[] = {
     233, 183, 85, 11, 136, 214, 52, 106, 43, 117, 151, 201, 74, 20, 246, 168,
     116, 42, 200, 150, 21, 75, 169, 247, 182, 232, 10, 84, 215, 137, 107, 53};
 
+// ==================== CRC16 查找表 (512 字节) ====================
+/**
+ * @brief CRC16 预计算查找表
+ * @details 多项式: 0x1021 (CRC-16-CCITT / XMODEM)
+ *          宽度: 16 位
+ *          初始值: 0x0000
+ *          输入不反转, 输出不反转
+ *          结果异或值: 0x0000
+ *
+ * 生成代码 (Python 参考):
+ * @code
+ *   def crc16_table(poly=0x1021):
+ *       table = []
+ *       for i in range(256):
+ *           crc = i << 8
+ *           for _ in range(8):
+ *               if crc & 0x8000:
+ *                   crc = ((crc << 1) ^ poly) & 0xFFFF
+ *               else:
+ *                   crc = (crc << 1) & 0xFFFF
+ *           table.append(crc)
+ *       return table
+ * @endcode
+ */
 static const uint16_t CRC16Table[256] =
 {
     0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50A5, 0x60C6, 0x70E7,
@@ -55,6 +124,17 @@ static const uint16_t CRC16Table[256] =
     0x6E17, 0x7E36, 0x4E55, 0x5E74, 0x2E93, 0x3EB2, 0x0ED1, 0x1EF0
 };
 
+// ==================== CRC32 查找表 (1024 字节) ====================
+/**
+ * @brief CRC32 预计算查找表
+ * @details 多项式: 0x04C11DB7 (CRC-32 标准，与 Ethernet / zlib 一致)
+ *          宽度: 32 位
+ *          初始值: 0xFFFFFFFF (标准 CRC-32)
+ *          输入反转, 输出反转
+ *          结果异或值: 0xFFFFFFFF
+ *
+ * @note 当前版本的 FDILink 协议未使用 CRC32，该表保留用于将来的协议扩展。
+ */
 static const uint32_t CRC32Table[] = {
  0x00000000L, 0x77073096L, 0xee0e612cL, 0x990951baL,
  0x076dc419L, 0x706af48fL, 0xe963a535L, 0x9e6495a3L,
@@ -119,34 +199,77 @@ static const uint32_t CRC32Table[] = {
  0xbdbdf21cL, 0xcabac28aL, 0x53b39330L, 0x24b4a3a6L,
  0xbad03605L, 0xcdd70693L, 0x54de5729L, 0x23d967bfL,
  0xb3667a2eL, 0xc4614ab8L, 0x5d681b02L, 0x2a6f2b94L,
- 0xb40bbe37L, 0xc30c8ea1L, 0x5a05df1bL, 0x2d02ef8dL 
+ 0xb40bbe37L, 0xc30c8ea1L, 0x5a05df1bL, 0x2d02ef8dL
 };
 
+// ==================== CRC 计算函数实现 ====================
 
+/**
+ * @brief CRC8 查表法计算
+ * @param p       待校验数据缓冲区
+ * @param counter 字节数
+ * @return 8 位 CRC 校验值
+ *
+ * 算法流程:
+ * 1. 初始化 crc8 = 0x00
+ * 2. 对每个输入字节: crc8 = CRC8Table[crc8 ^ byte]
+ * 3. 返回最终的 crc8 值
+ *
+ * FDILink 协议使用场景:
+ * crc8 = CRC8_Table(frame_header, 4);  // 对帧头前 4 字节计算 CRC8
+ * if (crc8 == received_crc8) → 帧头完整，继续解析
+ */
 uint8_t CRC8_Table(uint8_t* p, uint8_t counter)
 {
     uint8_t crc8 = 0;
     for (int i = 0; i < counter; i++)
     {
         uint8_t value = p[i];
-        uint8_t new_index = crc8 ^ value;
-        crc8 = CRC8Table[new_index];
+        uint8_t new_index = crc8 ^ value;  // 当前 CRC 值与输入字节异或得到查表索引
+        crc8 = CRC8Table[new_index];       // 查表替换
     }
     return (crc8);
 }
 
-
+/**
+ * @brief CRC16 查表法计算
+ * @param p       待校验数据缓冲区
+ * @param counter 字节数
+ * @return 16 位 CRC 校验值
+ *
+ * 算法流程:
+ * 1. 初始化 crc16 = 0x0000
+ * 2. 对每个输入字节:
+ *    - 计算查表索引: index = ((crc16 >> 8) ^ byte) & 0xFF
+ *    - 更新 CRC: crc16 = CRC16Table[index] ^ (crc16 << 8)
+ * 3. 返回最终的 crc16 值
+ *
+ * FDILink 协议使用场景:
+ * crc16 = CRC16_Table(data_payload, 56);  // 对 IMU 56 字节载荷计算 CRC16
+ * if (crc16 == received_crc16) → 数据完整，可以发布
+ */
 uint16_t CRC16_Table(uint8_t *p, uint8_t counter)
 {
     uint16_t crc16 = 0;
     for (int i = 0; i < counter; i++)
     {
         uint8_t value = p[i];
+        // 高 8 位与输入字节异或得到查表索引，查表结果与左移后的低 8 位异或
         crc16 = CRC16Table[((crc16 >> 8) ^ value) & 0xff] ^ (crc16 << 8);
     }
     return (crc16);
 }
 
+/**
+ * @brief CRC32 查表法计算 (备用实现)
+ * @param p       待校验数据缓冲区
+ * @param counter 字节数
+ * @return 32 位 CRC 校验值
+ *
+ * @warning 当前实现存在已知问题: 复用了 CRC16Table 而非 CRC32Table，
+ *          若要正式使用，需将 CRC16Table 替换为 CRC32Table 并修正查找算法。
+ * @note 该函数当前未被 FDILink 协议解析流程调用。
+ */
 uint32_t CRC32_Table(uint8_t *p, uint8_t counter)
 {
     uint16_t crc32 = 0;
