@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>auv_vision</name>
+  <version>0.1.0</version>
+  <description>OpenCV vision node for WUURC AUV navigation markers and line following.</description>
+  <maintainer email="3310056144@qq.com">ni</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>auv_interfaces</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <test_depend>ament_pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

@@ -1,0 +1,12 @@
+/**:
+  ros__parameters:
+    image_topic: /camera/image_raw
+    yellow_shape: triangle  # triangle | circle | any; 2026 rules specify circle
+    yellow_hsv_low: [18, 80, 70]
+    yellow_hsv_high: [40, 255, 255]
+    black_value_max: 75
+    min_marker_area: 500.0
+    min_line_area: 800.0
+    line_roi_top: 0.35
+    # Debug image conversion/copying costs CPU and bandwidth; enable only while tuning.
+    publish_debug: false
