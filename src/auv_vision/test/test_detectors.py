@@ -32,7 +32,23 @@ def test_black_arrow_points_right():
 
 
 def test_line_heading_and_offset():
-    image = canvas()
-    cv2.line(image, (390, 470), (330, 180), (0, 0, 0), 35)
+    image = np.full((480, 640, 3), 30, np.uint8)
+    cv2.line(image, (390, 470), (330, 180), (255, 255, 255), 35)
     detection = detect_line(image)[0]
     assert detection is not None and detection.center_x > 0 and abs(detection.angle) < 25
+    assert len(detection.layer_centers) == 5
+
+
+def test_line_error_is_normalized_layer_average():
+    image = np.full((480, 640, 3), 30, np.uint8)
+    cv2.line(image, (400, 479), (400, 168), (255, 255, 255), 30)
+    detection = detect_line(image)[0]
+    assert detection is not None
+    assert abs(detection.center_x - 0.25) < 0.01
+    assert abs(detection.angle) < 1.0
+
+
+def test_black_line_is_not_detected_as_white():
+    image = canvas()
+    cv2.line(image, (390, 470), (330, 180), (0, 0, 0), 35)
+    assert detect_line(image)[0] is None

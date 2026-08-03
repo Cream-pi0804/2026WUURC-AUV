@@ -6,6 +6,7 @@ bool detected
 # 由轮廓几何计算的 0~1 评分，并非神经网络概率。
 float32 confidence
 # 归一化图像坐标：图像中心为 (0,0)，上下左右边缘约为 +/-1。
+# guide_line 的 center_x 为各层白线中心加权后的综合横向误差。
 float32 center_x
 float32 center_y
 # 包围框宽高除以图像宽高，取值通常在 0~1。

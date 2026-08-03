@@ -6,7 +6,7 @@
 - 黄色三角形识别；
 - 赛规版本的黄色圆形识别；
 - 黑色正方形识别；
-- 黑色引导线或管道循线，计算横向误差和航向误差。
+- 白色引导线分层循线，综合计算横向误差和航向误差。
 
 本包不需要 YOLO、神经网络权重或训练数据集，算法由 HSV 分割、形态学处理、轮廓近似、
 凸包、PCA 主方向分析和直线拟合组成。四种识别分别运行在 ROS 2 生命周期节点中，只有
@@ -128,7 +128,7 @@ active --deactivate--> inactive --cleanup--> unconfigured
 | `class_id` | `black_arrow`、`yellow_triangle`、`yellow_circle`、`black_square` 或 `guide_line` |
 | `detected` | 当前帧是否识别到目标；未识别到也会发布一条 `false` 消息 |
 | `confidence` | 基于轮廓几何计算的 0～1 评分，不是神经网络概率 |
-| `center_x` | 目标中心横向归一化坐标，左侧约为 -1，中心为 0，右侧约为 +1 |
+| `center_x` | 普通目标为横向归一化坐标；循线时为各层白线中心加权得到的综合误差，左侧约为 -1，中心为 0，右侧约为 +1 |
 | `center_y` | 目标中心纵向归一化坐标，上方约为 -1，下方约为 +1 |
 | `width/height` | 包围框相对图像宽高的比例 |
 | `angle` | 箭头或引导线方向角，0° 向上，+90° 向右，-90° 向左 |
@@ -139,7 +139,8 @@ active --deactivate--> inactive --cleanup--> unconfigured
 ros2 topic echo /auv/vision/detections
 ```
 
-控制器通常可使用 `center_x` 作为横移或偏航误差，使用 `angle` 作为航向误差。控制前应增加
+循线检测把 ROI 水平划分为多层，分别计算每层白线中心；近处（画面下方）层的权重较高，
+综合后的归一化误差发布到 `center_x`，各层中心拟合出的航向误差发布到 `angle`。控制前应增加
 连续帧确认和丢失超时，避免单帧噪声直接触发推进器动作。
 
 ## 五、参数
@@ -153,9 +154,12 @@ ros2 topic echo /auv/vision/detections
 | `yellow_hsv_low` | `[18,80,70]` | 黄色 HSV 下限 |
 | `yellow_hsv_high` | `[40,255,255]` | 黄色 HSV 上限 |
 | `black_value_max` | `75` | HSV 中黑色最大亮度 V |
+| `white_line_value_min` | `160` | 白线 HSV 最小亮度 V |
+| `white_line_saturation_max` | `80` | 白线 HSV 最大饱和度 S |
 | `min_marker_area` | `500.0` | 标志最小像素面积 |
 | `min_line_area` | `800.0` | 引导线最小像素面积 |
 | `line_roi_top` | `0.35` | 循线 ROI 顶边占图像高度比例 |
+| `line_layers` | `5` | 循线 ROI 的水平分层数量，最小为 2 |
 | `publish_debug` | `false` | 是否发布绘制轮廓后的调试图 |
 
 比赛若使用赛规中的黄色圆形：
@@ -184,8 +188,9 @@ rqt_image_view
 2. 在比赛实际水深 1～2 米、相同灯光和池底材料下录制 rosbag。
 3. 先调颜色阈值，使二值掩膜只保留目标，再调最小面积。
 4. 目标距离较远时适当减小面积阈值，但过小会引入池底噪点。
-5. 黑色区域被阴影误触发时，降低 `black_value_max`，并适当提高面积阈值。
-6. 循线只在画面下部搜索；若管线较早进入画面，可减小 `line_roi_top`。
+5. 白线漏检时可降低 `white_line_value_min`；反光误检时应提高亮度下限或降低
+   `white_line_saturation_max`，并适当提高面积阈值。
+6. 循线只在画面下部搜索；若白线较早进入画面，可减小 `line_roi_top`。
 7. 至少使用多段不同浑浊度、不同方向和不同距离的视频回放验证。
 
 ## 七、测试

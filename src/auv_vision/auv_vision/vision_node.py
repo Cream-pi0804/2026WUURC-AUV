@@ -31,9 +31,12 @@ class VisionLifecycleNode(LifecycleNode):
         self.declare_parameter('yellow_hsv_low', [18, 80, 70])
         self.declare_parameter('yellow_hsv_high', [40, 255, 255])
         self.declare_parameter('black_value_max', 75)
+        self.declare_parameter('white_line_value_min', 160)
+        self.declare_parameter('white_line_saturation_max', 80)
         self.declare_parameter('min_marker_area', 500.0)
         self.declare_parameter('min_line_area', 800.0)
         self.declare_parameter('line_roi_top', 0.35)
+        self.declare_parameter('line_layers', 5)
         self.declare_parameter('publish_debug', False)
         # ROS 通信实体在 configure/activate 回调中按需创建。
         self.bridge = None
@@ -110,9 +113,12 @@ class VisionLifecycleNode(LifecycleNode):
         if detector == 'black_square':
             return detect_black_square(frame, value_max, marker_area)[0]
         if detector == 'guide_line':
-            return detect_line(frame, value_max,
+            return detect_line(frame,
+                self.get_parameter('white_line_value_min').value,
                 self.get_parameter('min_line_area').value,
-                self.get_parameter('line_roi_top').value)[0]
+                self.get_parameter('line_roi_top').value,
+                self.get_parameter('line_layers').value,
+                self.get_parameter('white_line_saturation_max').value)[0]
         return detect_yellow(frame, self.get_parameter('yellow_shape').value,
             tuple(self.get_parameter('yellow_hsv_low').value),
             tuple(self.get_parameter('yellow_hsv_high').value), marker_area)[0]
@@ -144,7 +150,11 @@ class VisionLifecycleNode(LifecycleNode):
             debug = frame.copy()
             if detection is not None:
                 cv2.drawContours(debug, [detection.contour], -1, (0, 255, 255), 3)
-                cv2.putText(debug, f'{detection.class_id} {detection.angle:.1f}', (15, 30),
+                for x, y in detection.layer_centers:
+                    cv2.circle(debug, (round(x), round(y)), 5, (0, 0, 255), -1)
+                cv2.putText(debug,
+                    f'{detection.class_id} err={detection.center_x:+.3f} '
+                    f'angle={detection.angle:+.1f}', (15, 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2, cv2.LINE_AA)
             out = self.bridge.cv2_to_imgmsg(debug, encoding='bgr8')
             out.header = image_msg.header

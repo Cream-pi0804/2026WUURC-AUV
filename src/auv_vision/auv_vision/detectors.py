@@ -26,6 +26,8 @@ class Detection:
     height: float
     angle: float = 0.0
     contour: np.ndarray | None = None
+    # 循线时保存每个有效水平层的像素坐标，仅用于调试图，不写入 ROS 消息。
+    layer_centers: tuple[tuple[float, float], ...] = ()
 
 
 def _morph(mask: np.ndarray, size: int = 5) -> np.ndarray:
@@ -55,6 +57,13 @@ def black_mask(bgr: np.ndarray, value_max: int = 75, saturation_max: int = 255):
     # 黑色主要由亮度判断，因此色相覆盖完整范围，允许黑色材料出现轻微偏色。
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     return _morph(cv2.inRange(hsv, (0, 0, 0), (179, saturation_max, value_max)))
+
+
+def white_mask(bgr: np.ndarray, value_min: int = 160, saturation_max: int = 80):
+    """根据 HSV 的高亮度、低饱和度提取白色区域。"""
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    return _morph(cv2.inRange(hsv, (0, 0, value_min),
+                              (179, saturation_max, 255)))
 
 
 def detect_yellow(bgr: np.ndarray, shape_name='triangle', hsv_low=(18, 80, 70),
@@ -163,13 +172,20 @@ def detect_black_arrow(bgr: np.ndarray, value_max=75, min_area=500.0):
     return best, mask
 
 
-def detect_line(bgr: np.ndarray, value_max=75, min_area=800.0, roi_top=0.35):
-    """在画面下部识别黑色引导线/管道，返回横向误差和航向角。"""
+def detect_line(bgr: np.ndarray, value_min=160, min_area=800.0, roi_top=0.35,
+                layers=5, saturation_max=80):
+    """分层识别画面下部的白色引导线，返回综合横向误差和航向角。
+
+    ROI 被均分成若干水平层，每层使用白线像素的质心确定线的位置。越靠近
+    AUV 的下方层权重越高，所有有效层的横向位置加权平均后写入 ``center_x``：
+    图像中心为 0，左侧为负，右侧为正。再用各层中心拟合直线得到 ``angle``。
+    """
     h, w = bgr.shape[:2]
-    # 只处理下方 ROI，减少远处阴影、池壁和其他任务标牌的干扰及运算量。
-    y0 = int(h * roi_top)
-    mask = black_mask(bgr[y0:, :], value_max)
+    layers = max(2, int(layers))
+    y0 = min(max(int(h * roi_top), 0), h - 1)
+    mask = white_mask(bgr[y0:, :], value_min, saturation_max)
     best = None
+    best_rank = None
     for contour in _contours(mask, min_area):
         rect = cv2.minAreaRect(contour)
         rw, rh = rect[1]
@@ -177,20 +193,51 @@ def detect_line(bgr: np.ndarray, value_max=75, min_area=800.0, roi_top=0.35):
         elongation = max(rw, rh) / max(min(rw, rh), 1.0)
         if elongation < 2.2:
             continue
-        # fitLine 返回单位方向向量与线上一点；这里只需要方向向量 vx、vy。
-        vx, vy, _x, _y = [float(v) for v in cv2.fitLine(
-            contour, cv2.DIST_L2, 0, 0.01, 0.01)]
+
+        # 只在当前候选轮廓内逐层求质心，避免其他白色目标拉偏误差。
+        candidate_mask = np.zeros_like(mask)
+        cv2.drawContours(candidate_mask, [contour], -1, 255, cv2.FILLED)
+        layer_centers = []
+        roi_h = mask.shape[0]
+        boundaries = np.linspace(0, roi_h, layers + 1, dtype=int)
+        for layer_y0, layer_y1 in zip(boundaries[:-1], boundaries[1:]):
+            ys, xs = np.nonzero(candidate_mask[layer_y0:layer_y1])
+            if len(xs) < 5:
+                continue
+            layer_centers.append((float(np.mean(xs)),
+                                  float(layer_y0 + np.mean(ys) + y0)))
+
+        # 至少两个层中心才能同时可靠计算位置误差和方向。
+        if len(layer_centers) < 2:
+            continue
+        points = np.asarray(layer_centers, np.float32).reshape(-1, 1, 2)
+        vx, vy, _x, _y = map(float, cv2.fitLine(
+            points, cv2.DIST_L2, 0, 0.01, 0.01).reshape(-1))
         if vy > 0:  # 统一令切向量指向图像上方，防止同一直线角度跳变 180°。
             vx, vy = -vx, -vy
         angle = math.degrees(math.atan2(vx, -vy))
+
+        # 下方近场层对当前转向更重要，权重由 ROI 顶部的 1 线性增加到底部的 2。
+        centers = np.asarray(layer_centers, np.float32)
+        weights = 1.0 + (centers[:, 1] - y0) / max(h - y0, 1)
+        normalized_x = (centers[:, 0] - w / 2) / (w / 2)
+        error = float(np.clip(np.average(normalized_x, weights=weights), -1.0, 1.0))
+        center_y = float(np.clip(np.average(
+            (centers[:, 1] - h / 2) / (h / 2), weights=weights), -1.0, 1.0))
+
         # ROI 内轮廓的 y 坐标需还原到完整图像坐标系。
         contour_full = contour.copy()
         contour_full[:, 0, 1] += y0
-        cx, cy, bw, bh = _geometry(contour_full, bgr.shape)
-        score = min(1.0, 0.55 + 0.08 * elongation)
-        candidate = Detection('guide_line', score, cx, cy, bw, bh, angle, contour_full)
-        if best is None or cv2.contourArea(contour) > cv2.contourArea(best.contour):
+        _cx, _cy, bw, bh = _geometry(contour_full, bgr.shape)
+        coverage = len(layer_centers) / layers
+        score = min(1.0, 0.45 + 0.35 * coverage + 0.04 * elongation)
+        candidate = Detection(
+            'guide_line', score, error, center_y, bw, bh, angle, contour_full,
+            tuple(layer_centers))
+        rank = (len(layer_centers), cv2.contourArea(contour))
+        if best is None or rank > best_rank:
             best = candidate
+            best_rank = rank
     # 返回与原图同尺寸的掩膜，方便离线显示和记录。
     full_mask = np.zeros((h, w), np.uint8)
     full_mask[y0:, :] = mask

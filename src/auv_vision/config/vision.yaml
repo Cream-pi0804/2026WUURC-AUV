@@ -5,8 +5,11 @@
     yellow_hsv_low: [18, 80, 70]
     yellow_hsv_high: [40, 255, 255]
     black_value_max: 75
+    white_line_value_min: 160
+    white_line_saturation_max: 80
     min_marker_area: 500.0
     min_line_area: 800.0
     line_roi_top: 0.35
+    line_layers: 5
     # Debug image conversion/copying costs CPU and bandwidth; enable only while tuning.
     publish_debug: false
